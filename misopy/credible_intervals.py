@@ -1,74 +1,67 @@
-from numpy import *  # was: from scipy import * (scipy no longer re-exports numpy)
-# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
-from builtins import abs, bool, max, min, pow, round
+"""Posterior means and Bayesian credible intervals of MISO Psi samples.
+
+Behaviour is kept identical to MISO 0.5.4, including two quirks (BUGS.md #8):
+the interval code sorts the caller's sample columns *in place*, and the
+posterior mean is computed afterwards (i.e. over the sorted columns). In the
+two-isoform branch ``confidence_level`` is not forwarded (always 0.95).
+"""
+from typing import List, Sequence
+
+import numpy as np
+
 from misopy.py2compat import py2_round
 
-def format_credible_intervals(event_name, samples,
-                              confidence_level=0.95):
+__all__ = ["format_credible_intervals", "compute_credible_intervals",
+           "compute_multi_iso_credible_intervals"]
+
+
+def format_credible_intervals(event_name: str, samples: np.ndarray,
+                              confidence_level: float = 0.95) -> List[str]:
+    """[event_name, mean, ci_low, ci_high] as "%.2f" strings.
+
+    For more than two isoforms each field is a comma-separated list over
+    isoforms; for two isoforms only isoform 1 (Psi) is reported.
     """
-    Returns a list of print-able credible intervals for an NxM samples
-    matrix. Handles both the two isoform and multi-isoform cases.
-    """
-    num_samples, num_isoforms = shape(samples)
+    num_samples, num_isoforms = np.shape(samples)
     if num_isoforms > 2:
-        cred_interval = compute_multi_iso_credible_intervals(samples,
-                                                             confidence_level=confidence_level)
-        cred_interval_lowbounds = ",".join([str("%.2f" %(ci[0])) for ci in cred_interval])
-        cred_interval_highbounds = ",".join([str("%.2f" %(ci[1])) for ci in cred_interval])
-        posterior_mean = ",".join("%.2f" %(val) for val in mean(samples, 0))
-        output_fields = [event_name,
-                         "%s" %(posterior_mean),
-                         "%s" %(cred_interval_lowbounds),
-                         "%s" %(cred_interval_highbounds)]
-    else:
-        cred_interval = compute_credible_intervals(samples)
-        posterior_mean = mean(samples, 0)[0]
-        output_fields = [event_name,
-                         "%.2f" %(posterior_mean),
-                         "%.2f" %(cred_interval[0]),
-                         "%.2f" %(cred_interval[1])]
-    return output_fields
+        cred_interval = compute_multi_iso_credible_intervals(
+            samples, confidence_level=confidence_level)
+        lows = ",".join("%.2f" % ci[0] for ci in cred_interval)
+        highs = ",".join("%.2f" % ci[1] for ci in cred_interval)
+        posterior_mean = ",".join("%.2f" % val for val in np.mean(samples, 0))
+        return [event_name, posterior_mean, lows, highs]
+    cred_interval = compute_credible_intervals(samples)
+    posterior_mean = np.mean(samples, 0)[0]
+    return [event_name, "%.2f" % posterior_mean,
+            "%.2f" % cred_interval[0], "%.2f" % cred_interval[1]]
 
 
-def compute_credible_intervals(samples, confidence_level=.95):
-    """
-    Compute Bayesian confidence intevals (credible intervals) for the set of samples given
-    based on the method of Chen and Shao (1998).
+def compute_credible_intervals(samples: np.ndarray,
+                               confidence_level: float = .95) -> List[float]:
+    """Equal-tailed credible interval (Chen and Shao 1998) of Psi samples.
 
-    Assumes that samples is an Nx2 vector of posterior samples.
+    ``samples`` is an N-vector, or an Nx2 matrix whose first column is used.
+    The bounds are the round((alpha/2) n)-th and round((1-alpha/2) n)-th
+    smallest samples, with Python 2 rounding (halves away from zero).
+    Note: sorts the (first column of the) input in place.
     """
     if samples.ndim == 2:
         samples = samples[:, 0]
     num_samples = len(samples)
-    # confidence percentage is 100(1-alpha)%    
     alpha = 1 - confidence_level
-    # compute the lower bound of the interval
-    # the lower bound is the (alpha/2)*n-th smallest sample, where n is the
-    # number of samples
-    lower_bound_indx = int(py2_round((alpha/2)*num_samples)) - 1
-    # the upper bound is the (1-alpha/2)*n nth smallest sample, where n is
-    # the number of samples
-    upper_bound_indx = int(py2_round((1-alpha/2)*num_samples)) - 1
-    assert(lower_bound_indx > 0)
-    assert(upper_bound_indx > 0)
-    # sort samples along first axis
+    lower_bound_indx = int(py2_round((alpha / 2) * num_samples)) - 1
+    upper_bound_indx = int(py2_round((1 - alpha / 2) * num_samples)) - 1
+    assert lower_bound_indx > 0
+    assert upper_bound_indx > 0
     samples.sort()
-    cred_interval = [samples[lower_bound_indx], samples[upper_bound_indx]]
-    return cred_interval
+    return [samples[lower_bound_indx], samples[upper_bound_indx]]
 
 
-def compute_multi_iso_credible_intervals(multi_iso_samples,
-                                         confidence_level=0.95):
-    """
-    Compute multiple isoforms credible intervals for a set of NxM matrix.
-    """
-    credible_intervals = []
-    num_samples, num_isoforms = shape(multi_iso_samples)
-
-    for iso_num in range(num_isoforms):
-        ci = compute_credible_intervals(multi_iso_samples[:, iso_num],
-                                        confidence_level=confidence_level)
-        credible_intervals.append(ci)
-        
-    return credible_intervals
-        
+def compute_multi_iso_credible_intervals(multi_iso_samples: np.ndarray,
+                                         confidence_level: float = 0.95
+                                         ) -> Sequence[List[float]]:
+    """Credible interval of every isoform column of an NxM samples matrix."""
+    num_samples, num_isoforms = np.shape(multi_iso_samples)
+    return [compute_credible_intervals(multi_iso_samples[:, iso_num],
+                                       confidence_level=confidence_level)
+            for iso_num in range(num_isoforms)]
