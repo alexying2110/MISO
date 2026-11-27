@@ -11,6 +11,8 @@ import numpy
 
 from scipy import *
 from numpy import *
+# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
+from builtins import abs, bool, max, min, pow, round
 
 import misopy
 import misopy.sam_utils as sam_utils

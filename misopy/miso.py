@@ -17,6 +17,7 @@ import misopy.gff_utils as gff_utils
 import misopy.as_events as as_events
 import misopy.run_miso as run_miso
 import misopy.miso_sampler as miso_sampler
+from misopy.py2compat import py2_round
 import misopy.misc_utils as misc_utils
 import misopy.run_events_analysis as run_events
 from misopy.parse_csv import *
@@ -170,7 +171,7 @@ class GenesDispatcher:
         batch_filenames = []
         chunk_jobs = self.chunk_jobs
         num_genes = len(self.gene_ids)
-        num_chunks = max(1, int(round(num_genes / float(chunk_jobs))))
+        num_chunks = max(1, int(py2_round(num_genes / float(chunk_jobs))))
         if not self.use_cluster:
             # When not using cluster, use local multi-cores
             # using default number of processors

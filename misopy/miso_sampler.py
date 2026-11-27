@@ -21,7 +21,8 @@ from misopy.py2c_gene import *
 import pysplicing
 
 from numpy import *  # was: from scipy import * (scipy no longer re-exports numpy)
-from numpy import *
+# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
+from builtins import abs, bool, max, min, pow, round
 import pickle as pickle
 from scipy.special import logsumexp
 import math

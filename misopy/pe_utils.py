@@ -11,7 +11,8 @@ import time
 import pysam
 
 from numpy import *  # was: from scipy import * (scipy no longer re-exports numpy)
-from numpy import *
+# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
+from builtins import abs, bool, max, min, pow, round
 
 import misopy
 from misopy.parse_csv import *

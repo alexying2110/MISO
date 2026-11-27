@@ -4,6 +4,8 @@
 
 from collections import defaultdict
 from numpy import *
+# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
+from builtins import abs, bool, max, min, pow, round
 
 def count_aligned_reads(reads, paired_end=False):
     """

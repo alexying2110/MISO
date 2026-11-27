@@ -16,6 +16,8 @@ import ctypes
 
 from numpy import array
 from numpy import *  # was: from scipy import * (scipy no longer re-exports numpy)
+# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
+from builtins import abs, bool, max, min, pow, round
 
 def cigar_to_end_coord(start, cigar):
     """

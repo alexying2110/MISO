@@ -2,6 +2,8 @@
 ## Bayesian and frequentist approaches to hypothesis testing for MISO
 ##
 from numpy import *
+# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
+from builtins import abs, bool, max, min, pow, round
 import os
 import scipy
 from scipy import stats

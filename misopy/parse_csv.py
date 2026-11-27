@@ -5,7 +5,8 @@
 ##
 
 from numpy import *
-from numpy import *  # was: from scipy import * (scipy no longer re-exports numpy)
+# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
+from builtins import abs, bool, max, min, pow, round
 import time
 import csv
 
