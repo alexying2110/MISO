@@ -1,4 +1,4 @@
-from scipy import *
+from numpy import *  # was: from scipy import * (scipy no longer re-exports numpy)
 from numpy import *
 
 def format_credible_intervals(event_name, samples,
@@ -36,7 +36,7 @@ def compute_credible_intervals(samples, confidence_level=.95):
     Assumes that samples is an Nx2 vector of posterior samples.
     """
     if samples.ndim == 2:
-	samples = samples[:, 0]
+        samples = samples[:, 0]
     num_samples = len(samples)
     # confidence percentage is 100(1-alpha)%    
     alpha = 1 - confidence_level
