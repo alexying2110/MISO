@@ -33,6 +33,11 @@ import pysam
 from misopy.py2compat import py2_dict_order
 from misopy.sam_utils import strip_mate_id
 
+try:  # Rust implementation of the read scan (repo/native); same results.
+    from misopy import miso_native as _native
+except ImportError:  # pragma: no cover - pure-Python fallback
+    _native = None
+
 
 @dataclass(frozen=True)
 class Interval:
@@ -220,15 +225,28 @@ def write_insert_len(filtered: Dict[str, np.ndarray], output_filename: str) -> T
     return float(mu), float(sdev)
 
 
+def scan_insert_lengths(bam_filename: str, intervals: Sequence[Interval],
+                        filter_reads: bool = True,
+                        use_native: bool = True) -> Dict[str, List[int]]:
+    """Steps 1-3: region label -> insert lengths, in upstream order."""
+    if use_native and _native is not None:
+        rows = _native.insert_lengths_by_region(
+            bam_filename,
+            [(iv.chrom, iv.start0, iv.end, iv.strand) for iv in intervals],
+            filter_reads)
+        return {label: values for label, values in rows}
+    groups = collect_exon_reads(bam_filename, IntervalIndex(intervals),
+                                filter_reads=filter_reads)
+    return insert_lengths_by_region(groups)
+
+
 def compute_insert_len_file(bam_filename: str, const_exons_gff: str, output_dir: str,
                             sd_max: float = 2, filter_reads: bool = True,
-                            index: Optional[IntervalIndex] = None) -> str:
+                            use_native: bool = True) -> str:
     """Write ``<output_dir>/<bam basename>.insert_len``; return its path."""
     os.makedirs(output_dir, exist_ok=True)
-    if index is None:
-        index = IntervalIndex(read_intervals(const_exons_gff))
-    groups = collect_exon_reads(bam_filename, index, filter_reads=filter_reads)
-    dists = insert_lengths_by_region(groups)
+    dists = scan_insert_lengths(bam_filename, read_intervals(const_exons_gff),
+                                filter_reads=filter_reads, use_native=use_native)
     filtered = filter_insert_len(dists, sd_max)
     out = os.path.join(output_dir, "%s.insert_len" % os.path.basename(bam_filename))
     mu, sdev = write_insert_len(filtered, out)

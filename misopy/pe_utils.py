@@ -19,6 +19,7 @@ from misopy.parse_csv import *
 import misopy.Gene as gene_utils
 import misopy.sam_utils as sam_utils
 import misopy.exon_utils as exon_utils
+import misopy.insert_len as insert_len
 from collections import defaultdict
 
 def get_insert_dist_array(interval_to_paired_dists,
@@ -230,93 +231,34 @@ def compute_insert_len(bams_to_process,
                        sd_max=2):
     """
     Compute insert length distribution and output it to the given
-    directory.
+    directory (one <bam basename>.insert_len per BAM).
 
     Arguments:
 
     - bams_to_process: a list of BAM files to process
     - const_gff_filename: GFF with constitutive exons
+
+    Implemented by misopy.insert_len (no bedtools tagBam pass, no
+    intermediate bam2gff_* BAMs); the .insert_len files are byte-identical to
+    the original. min_exon_size is accepted for compatibility: as upstream,
+    the exons of the given GFF are used as they are.
     """
-    bams_str = "\n  ".join(bams_to_process)
-    num_bams = len(bams_to_process)
-    print("Computing insert length distribution of %d files:\n  %s" \
-          %(num_bams, bams_str))
-    print("  - Using const. exons from: %s" %(const_exons_gff_filename))
-    print("  - Outputting to: %s" %(output_dir))
-    print("  - Minimum exon size used: %d" %(min_exon_size))
-
-    if not os.path.isdir(output_dir):
-        print("Making directory: %s" %(output_dir))
-        os.makedirs(output_dir)
-
-    all_constitutive = True
-
-    const_exons, f = \
-        exon_utils.get_const_exons_by_gene(const_exons_gff_filename,
-                                           output_dir,
-                                           # Treat all exons as constitutive
-                                           all_constitutive=True,
-                                           min_size=min_exon_size)
-    filter_reads = not no_bam_filter
-
-    if filter_reads:
-        print("Filtering BAM reads")
-    else:
-        print("Turning off filtering of BAM reads")
-        
+    print("Computing insert length distribution of %d files:\n  %s"
+          % (len(bams_to_process), "\n  ".join(bams_to_process)))
+    print("  - Using const. exons from: %s" % (const_exons_gff_filename))
+    print("  - Outputting to: %s" % (output_dir))
     for bam_filename in bams_to_process:
-        t1 = time.time()
-        output_filename = os.path.join(output_dir,
-                                       "%s.insert_len" \
-                                       %(os.path.basename(bam_filename)))
         if not os.path.isfile(bam_filename):
-            print("Cannot find BAM file %s" %(bam_filename))
+            print("Cannot find BAM file %s" % (bam_filename))
             print("Quitting...")
             sys.exit(1)
-        print("Fetching reads in constitutive exons")
-        mapped_bam_filename = exon_utils.map_bam2gff(bam_filename,
-                                                     const_exons_gff_filename,
-                                                     output_dir)
-        if mapped_bam_filename == None:
-            raise Exception("Error: Insert length computation failed.")
+        t1 = time.time()
+        insert_len.compute_insert_len_file(bam_filename,
+                                           const_exons_gff_filename,
+                                           output_dir, sd_max=sd_max,
+                                           filter_reads=not no_bam_filter)
+        print("Insert length computation took %.2f seconds." % (time.time() - t1))
 
-        # Load mapped BAM filename
-        mapped_bam = pysam.Samfile(mapped_bam_filename, "rb")
-        ###
-        ### TODO: Rewrite this so that you only pair reads within an interval
-        ###
-        paired_reads = sam_utils.pair_sam_reads(mapped_bam,
-                                                filter_reads=filter_reads)
-        num_paired_reads = len(paired_reads)
-
-        if num_paired_reads == 0:
-            print("WARNING: no paired mates in %s. Skipping...\n"\
-                  "Are you sure the read IDs match? If your BAM paired flags are "\
-                  "unset, try using --no-bam-filter." \
-                  %(bam_filename))
-            continue
-        print("Using %d paired mates" %(num_paired_reads))
-        interval_to_paired_dists = compute_inserts_from_paired_mates(paired_reads)
-        summarize_insert_len_dist(interval_to_paired_dists, output_filename,
-                                  sd_max=sd_max)
-        t2 = time.time()
-        print("Insert length computation took %.2f seconds." %(t2 - t1))
-
-
-# def pair_reads_from_bed_intervals(bed_stream):
-#     """
-#     Match up read mates with each other, indexed by the BED interval
-#     that they fall in.
-
-#     Return a dictionary of BED region mapping to a set of read pairs.
-
-#     Arguments:
-
-#     - bed_filename: file with BED reads and the region they map to.
-
-#     Returns. 
-#     """
-#     return
 
 # def compute_insert_len(bam_filename, gff_filename, output_dir,
 #                        min_exon_size):

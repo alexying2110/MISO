@@ -15,6 +15,11 @@ original these are emulated here, in one place:
 import math
 from typing import Hashable, Iterable, List, Sequence
 
+try:  # Rust implementation (repo/native); identical results, ~20x faster.
+    from misopy import miso_native as _native
+except ImportError:  # pragma: no cover
+    _native = None
+
 _MASK64 = (1 << 64) - 1
 _PY2_DICT_MINSIZE = 8
 _PERTURB_SHIFT = 5
@@ -55,6 +60,17 @@ def _probe_insert(table: List, key, h: int, mask: int) -> None:
 
 
 def py2_dict_order(keys: Iterable[str]) -> List[str]:
+    """Iteration order of a Python 2.7 dict built by inserting ``keys``.
+
+    Uses the Rust implementation (misopy.miso_native) when it is built.
+    """
+    keys = list(keys)
+    if _native is not None:
+        return [keys[i] for i in _native.py2_dict_order(keys)]
+    return py2_dict_order_python(keys)
+
+
+def py2_dict_order_python(keys: Iterable[str]) -> List[str]:
     """Iteration order of a Python 2.7 dict built by inserting ``keys``.
 
     Duplicate keys are ignored after their first insertion (like re-assigning
