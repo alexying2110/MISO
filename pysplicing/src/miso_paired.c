@@ -34,6 +34,7 @@ int splicing_reassign_samples_paired(
   double rand, sumpsi;
   int noValid;
   int *order=VECTOR(*match_order);
+  char *newClass;
   splicing_vector_t cumsum;
   splicing_vector_int_t validIso;  
 
@@ -46,6 +47,21 @@ int splicing_reassign_samples_paired(
 
   if (noreads == 0) { return 0; }  
 
+  /* Reads are visited in match_order, which groups reads with identical
+     match columns. Whether read i starts a new group does not depend on the
+     chain, so decide it once here instead of once per chain (this memcmp used
+     to be ~20% of the sampler's run time). Same results, same RNG draws. */
+  newClass = (char*) calloc(noreads, sizeof(char));
+  if (!newClass) {
+    SPLICING_ERROR("Cannot reassign paired reads", SPLICING_ENOMEM);
+  }
+  SPLICING_FINALLY(free, newClass);
+  for (i=1; i<noreads; i++) {
+    newClass[i] = memcmp(&MATRIX(*matches, 0, order[i-1]),
+			 &MATRIX(*matches, 0, order[i]),
+			 sizeof(double)*noiso) != 0;
+  }
+
   for (k=0; k<noChains; k++) {
 
     prev = curr = &MATRIX(*matches, 0, order[0]);
@@ -55,7 +71,7 @@ int splicing_reassign_samples_paired(
       curr = &MATRIX(*matches, 0, order[i]);
 
       /* Maybe we need to update the cumulative sum */
-      if (memcmp(prev, curr, sizeof(double)*noiso) != 0) { CUMSUM(); }
+      if (newClass[i]) { CUMSUM(); }
     
       if (noValid == 0) {
 	MATRIX(*result, order[i], k) = -1;
@@ -78,9 +94,10 @@ int splicing_reassign_samples_paired(
     }
   }
 
+  free(newClass);
   splicing_vector_int_destroy(&validIso);
   splicing_vector_destroy(&cumsum);
-  SPLICING_FINALLY_CLEAN(2);
+  SPLICING_FINALLY_CLEAN(3);
 
   return 0;
 }
@@ -173,6 +190,92 @@ int splicing_score_joint_paired(const splicing_matrix_int_t *assignment,
   return 0;
 }
 
+/* Normalized log isoform-assignment probabilities, as computed at the top of
+   splicing_score_iso_paired(). */
+static void splicing_i_logpsi_paired(const double *psi, int noiso,
+				     const splicing_vector_t *assscores,
+				     double *logpsi) {
+  double sum, maxpsieff;
+  int i;
+  logpsi[0] = log(psi[0]) + VECTOR(*assscores)[0];
+  for (maxpsieff=logpsi[0], i=1; i<noiso; i++) {
+    logpsi[i] = log(psi[i]) + VECTOR(*assscores)[i];
+    if (logpsi[i] > maxpsieff) { maxpsieff = logpsi[i]; }
+  }
+  for (sum=0.0, i=0; i<noiso; i++) {
+    sum += exp(logpsi[i]-maxpsieff);
+  }
+  sum = log(sum) + maxpsieff;
+  for (i=0; i<noiso; i++) {
+    logpsi[i] -= sum;
+  }
+}
+
+/* splicing_score_joint_paired() for the proposed (psiNew) and the current
+   (psi) state at once. The read term depends only on the assignments, so it
+   is computed once and shared, and both assignment scores are accumulated in
+   a single pass over the reads. Every accumulator adds the same terms in the
+   same order as the two separate calls did, so the results are bit-identical. */
+static int splicing_i_score_joint_paired_both(
+			const splicing_matrix_int_t *assignment,
+			int no_reads, int noChains,
+			const splicing_matrix_t *psiNew,
+			const splicing_matrix_t *psi,
+			const splicing_vector_t *hyper,
+			const splicing_vector_int_t *isolen,
+			const splicing_matrix_t *isoscores,
+			const splicing_vector_t *assscores,
+			const splicing_matrix_int_t *fragmentLength,
+			int fragmentStart,
+			splicing_vector_t *scoreNew,
+			splicing_vector_t *score) {
+
+  int i, j, noiso = splicing_vector_int_size(isolen);
+  splicing_vector_t logpsiNew, logpsi;
+
+  SPLICING_CHECK(splicing_vector_resize(scoreNew, noChains));
+  SPLICING_CHECK(splicing_vector_resize(score, noChains));
+  SPLICING_CHECK(splicing_vector_init(&logpsiNew, noiso));
+  SPLICING_FINALLY(splicing_vector_destroy, &logpsiNew);
+  SPLICING_CHECK(splicing_vector_init(&logpsi, noiso));
+  SPLICING_FINALLY(splicing_vector_destroy, &logpsi);
+
+  for (j=0; j<noChains; j++) {
+    double readProb = 0.0, assProbNew = 0.0, assProb = 0.0;
+    double psiProbNew, psiProb;
+    const int *ass = &MATRIX(*assignment, 0, j);
+    splicing_vector_t tmpNew, tmp;
+
+    splicing_vector_view(&tmpNew, &MATRIX(*psiNew, 0, j), noiso);
+    splicing_vector_view(&tmp, &MATRIX(*psi, 0, j), noiso);
+    splicing_i_logpsi_paired(&MATRIX(*psiNew, 0, j), noiso, assscores,
+			     VECTOR(logpsiNew));
+    splicing_i_logpsi_paired(&MATRIX(*psi, 0, j), noiso, assscores,
+			     VECTOR(logpsi));
+
+    for (i=0; i<no_reads; i++) {
+      int a = ass[i];
+      if (a != -1) {
+	int fraglen = MATRIX(*fragmentLength, a, i);
+	readProb += MATRIX(*isoscores, fraglen-fragmentStart, a);
+	assProbNew += VECTOR(logpsiNew)[a];
+	assProb += VECTOR(logpsi)[a];
+      }
+    }
+
+    SPLICING_CHECK(splicing_ldirichlet(&tmpNew, hyper, noiso, &psiProbNew));
+    SPLICING_CHECK(splicing_ldirichlet(&tmp, hyper, noiso, &psiProb));
+
+    VECTOR(*scoreNew)[j] = readProb + assProbNew + psiProbNew;
+    VECTOR(*score)[j] = readProb + assProb + psiProb;
+  }
+
+  splicing_vector_destroy(&logpsi);
+  splicing_vector_destroy(&logpsiNew);
+  SPLICING_FINALLY_CLEAN(2);
+  return 0;
+}
+
 int splicing_metropolis_hastings_ratio_paired(
 			      const splicing_matrix_int_t *ass,
 			      int no_reads, int noChains,
@@ -203,16 +306,11 @@ int splicing_metropolis_hastings_ratio_paired(
   SPLICING_CHECK(splicing_vector_init(&ctoPS, noChains));
   SPLICING_FINALLY(splicing_vector_destroy, &ctoPS);
 
-  SPLICING_CHECK(splicing_score_joint_paired(ass, no_reads, noChains, 
-					     psiNew, hyperp,
-					     isolen, isoscores, assscores, 
-					     fragmentLength, fragmentStart,
-					     ppJS));
-  SPLICING_CHECK(splicing_score_joint_paired(ass, no_reads, noChains, 
-					     psi, hyperp,
-					     isolen, isoscores, assscores,
-					     fragmentLength, fragmentStart,
-					     pcJS));
+  SPLICING_CHECK(splicing_i_score_joint_paired_both(ass, no_reads, noChains,
+						   psiNew, psi, hyperp,
+						   isolen, isoscores,
+						   assscores, fragmentLength,
+						   fragmentStart, ppJS, pcJS));
   
   SPLICING_CHECK(splicing_drift_proposal_score(noiso, noChains, psi, 
 					       alphaNew, sigma, &ptoCS));
