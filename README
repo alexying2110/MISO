@@ -5,3 +5,23 @@ MISO uses the inferred assignment of reads to isoforms to quantitate the abundan
 Please see http://hollywood.mit.edu/burgelab/miso/ for MISO manual and documentation.
 
 *Note: MISO is no longer maintained. This repository is left for archival purposes.*
+
+----------------------------------------------------------------------
+Python 3 refactor (fork: alexying2110/MISO, branch `optimize`)
+----------------------------------------------------------------------
+MISO now runs on Python 3 with a single `miso` command:
+
+    miso index       SE.gff3 -o indexed/SE
+    miso insert-dist sample.bam -c const_exons.gff -o insert_dist
+    miso run         sample.bam -e SE.gff3 -i insert_dist/ -t 2 -o miso_out
+    miso summarize   miso_out/ -o summaries
+    miso compare     miso_out/A miso_out/B -o comparisons
+
+See docs/{index,insert-dist,run,summarize,compare}.md. The old entry points
+(`miso --run`, summarize_miso, compare_miso, index_gff, pe_utils, run_miso.py)
+still work. With the same per-event seed, outputs are byte-identical to the
+original MISO 0.5.4 (bench/gate.py; golden outputs from bench/baseline/).
+Known issues of the original are listed in BUGS.md.
+
+Build: `pip install -e .` (C sampler) and `native/build.sh` (Rust helpers;
+optional, pure-Python fallbacks exist). Tests: `pytest tests`.
