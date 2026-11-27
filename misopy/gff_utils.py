@@ -77,10 +77,15 @@ def load_shelved_genes_to_fnames(indexed_gff_dir,
     """
     shelve_fname = os.path.join(indexed_gff_dir, shelve_basename)
     print("Searching for %s.." %(shelve_fname))
-    gene_ids_to_gff_index = None    
-    if os.path.isfile(shelve_fname):
+    gene_ids_to_gff_index = None
+    # dbm back ends add their own suffix (.db for ndbm, .dat/.dir for dumb).
+    candidates = [shelve_fname + ext for ext in ("", ".db", ".dat")]
+    if any(os.path.isfile(c) for c in candidates):
         print("  - Found shelved file.")
-        gene_ids_to_gff_index = shelve.open(shelve_fname)
+        try:
+            gene_ids_to_gff_index = dict(shelve.open(shelve_fname, "r"))
+        except Exception as err:  # e.g. a Python 2 bsddb shelve
+            print("  - Cannot read it (%s); scanning the index instead." % (err))
     else:
         print("  - File not found.")
     return gene_ids_to_gff_index

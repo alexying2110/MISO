@@ -4,7 +4,7 @@ import os
 
 from setuptools import Extension, setup
 
-MISO_VERSION = "0.6.0.dev0"
+MISO_VERSION = "0.6.0.dev0"  # keep in sync with misopy/__init__.py
 
 PYSPLICING_DIR = "pysplicing"
 sources = (

@@ -12,7 +12,8 @@ ROOT=/Users/yingalex/code/optimizer/miso
 OUT=${3:-$ROOT/bench/out/$SET/seed$SEED}
 MODE=${4:-legacy}
 ENV=/Users/yingalex/code/optimizer/.mamba/envs/miso-dev
-export PYTHONPATH=$ROOT/repo:$ROOT/repo/pysplicing
+REPO=${MISO_REPO:-$ROOT/repo}
+export PYTHONPATH=$REPO:$REPO/pysplicing
 PY=$ENV/bin/python
 D=$ROOT/data
 SETTINGS=$ROOT/baseline/miso_settings.txt
@@ -37,7 +38,7 @@ for ev in $EVENTS; do
     sd=$(echo "$hdr" | sed 's/.*sdev=\([^,]*\),.*/\1/')
     if [ "$MODE" = cli ]; then
       T run.$t.$s $PY -m misopy.cli.main run "$D/bam/$s.chr19.fixed.bam" -e "$OUT/index/$t" \
-        -o "$OUT/miso/$t/$s" -r $READ_LEN --paired-end "$mean" "$sd" -p 1 --seed "$SEED" \
+        -o "$OUT/miso/$t/$s" -r $READ_LEN -p "$mean" "$sd" -t ${THREADS:-1} -s "$SEED" \
         --settings "$SETTINGS" > "$OUT/run.$t.$s.log" 2>&1
     else
       T run.$t.$s $PY -m misopy.miso --run "$OUT/index/$t" "$D/bam/$s.chr19.fixed.bam" \
