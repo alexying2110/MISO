@@ -1,22 +1,18 @@
-##
-## Utilities for working with MISO output samples
-##
-
-from numpy import *  # was: from scipy import * (scipy no longer re-exports numpy)
-# numpy 2 star-exports abs/bool/max/min/pow/round; Python 2 MISO used the builtins.
-from builtins import abs, bool, max, min, pow, round
-
-from collections import defaultdict
-
+"""Read MISO output directories (.miso / .miso_db files) and summarize them."""
+import glob
 import os
 import sys
-import glob
-import misopy
-import misopy.miso_db as miso_db
+from collections import defaultdict
 
-from misopy.parse_csv import *
-from misopy.credible_intervals import *
+from numpy import array, shape
+
 import misopy.misc_utils as misc_utils
+import misopy.miso_db as miso_db
+from misopy.credible_intervals import format_credible_intervals
+# Re-exported for modules that do `from misopy.samples_utils import *`
+# (upstream relied on this star-import chain for numpy names).
+from misopy.parse_csv import *  # noqa: F401,F403
+from builtins import abs, bool, max, min, pow, round  # undo numpy-2 shadowing
 
         
 class MISOSamples:
