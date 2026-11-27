@@ -20,7 +20,7 @@ void splicingmodule_splicing_warning_hook(const char *reason,
   char buf[4096];
   snprintf(buf, sizeof(buf)/sizeof(char)-1, 
 	   "%s at %s:%i", reason, file, line);
-  PyErr_Warn(PyExc_RuntimeWarning, buf);
+  PyErr_WarnEx(PyExc_RuntimeWarning, buf, 1);
 }
 
 void splicingmodule_splicing_error_hook(const char *reason, const char *file,

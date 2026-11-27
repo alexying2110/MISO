@@ -13,7 +13,7 @@ int pysplicing_to_vector_int(PyObject *pv, splicing_vector_int_t *v) {
   splicing_vector_int_init(v, n);
   for (i=0; i<n; i++) {
     PyObject *it=PyTuple_GetItem(pv, i);
-    VECTOR(*v)[i]=PyInt_AsLong(it);
+    VECTOR(*v)[i]=PyLong_AsLong(it);
   }
   
   return 0;
@@ -50,7 +50,7 @@ int pysplicing_to_strvector(PyObject *pv, splicing_strvector_t *v) {
   splicing_strvector_reserve(v, n);
   for (i=0; i<n; i++) {
     PyObject *it=PyTuple_GetItem(pv, i);
-    splicing_strvector_append(v,PyString_AsString(it));
+    splicing_strvector_append(v,PyUnicode_AsUTF8(it));
   }
   
   return 0;
@@ -61,8 +61,8 @@ int pysplicing_to_exons(PyObject *pex, splicing_vector_int_t *ex) {
   splicing_vector_int_init(ex, noexons*2);
   for (i=0, p=0; i<noexons; i++) {
     PyObject *it=PyTuple_GetItem(pex, i);
-    VECTOR(*ex)[p++] = PyInt_AsLong(PyTuple_GetItem(it, 0));
-    VECTOR(*ex)[p++] = PyInt_AsLong(PyTuple_GetItem(it, 1));
+    VECTOR(*ex)[p++] = PyLong_AsLong(PyTuple_GetItem(it, 0));
+    VECTOR(*ex)[p++] = PyLong_AsLong(PyTuple_GetItem(it, 1));
   }
   return 0;
 }
@@ -80,7 +80,7 @@ int pysplicing_to_isoforms(PyObject *piso, splicing_vector_int_t *iso) {
     PyObject *it=PyTuple_GetItem(piso, i);
     int j, ilen=PyTuple_Size(it);
     for (j=0; j<ilen; j++) {
-      VECTOR(*iso)[p++] = PyInt_AsLong(PyTuple_GetItem(it, j));
+      VECTOR(*iso)[p++] = PyLong_AsLong(PyTuple_GetItem(it, j));
     }
     VECTOR(*iso)[p++] = -1;
   }
@@ -136,7 +136,7 @@ PyObject *pysplicing_from_vector_int(const splicing_vector_int_t *v) {
   int i, n=splicing_vector_int_size(v);
   PyObject *o=PyTuple_New(n);
   for (i=0; i<n; i++) {
-    PyObject *it=PyInt_FromLong(VECTOR(*v)[i]);
+    PyObject *it=PyLong_FromLong(VECTOR(*v)[i]);
     PyTuple_SetItem(o, i, it);
   }
   return o;
@@ -147,7 +147,7 @@ PyObject *pysplicing_from_strvector(const splicing_strvector_t *v) {
   int i, n=splicing_strvector_size(v);
   PyObject *o=PyTuple_New(n);
   for (i=0; i<n; i++) {
-    PyObject *it=PyString_FromString(splicing_strvector_get(v, i));
+    PyObject *it=PyUnicode_FromString(splicing_strvector_get(v, i));
     PyTuple_SetItem(o, i, it);
   }
   return o;
@@ -163,7 +163,7 @@ PyObject *pysplicing_from_vector_int_index(const splicing_vector_int_t *v,
     int x, k= i<n-1 ? VECTOR(*idx)[i+1] : vn;
     PyObject *lo=PyList_New(k-j);
     for (x=0; j<k; j++, x++) {
-      PyObject *it=PyInt_FromLong(VECTOR(*v)[j]);
+      PyObject *it=PyLong_FromLong(VECTOR(*v)[j]);
       PyList_SetItem(lo, x, it);
     }
     PyList_SetItem(o, i, lo);
@@ -173,11 +173,11 @@ PyObject *pysplicing_from_vector_int_index(const splicing_vector_int_t *v,
 
 PyObject *pysplicing_from_miso_rundata(const splicing_miso_rundata_t *data) {
   PyObject *o=PyTuple_New(6);
-  PyTuple_SetItem(o, 0, PyInt_FromLong(data->noIso));
-  PyTuple_SetItem(o, 1, PyInt_FromLong(data->noIters));
-  PyTuple_SetItem(o, 2, PyInt_FromLong(data->noBurnIn));
-  PyTuple_SetItem(o, 3, PyInt_FromLong(data->noLag));
-  PyTuple_SetItem(o, 4, PyInt_FromLong(data->noAccepted));
-  PyTuple_SetItem(o, 5, PyInt_FromLong(data->noRejected));
+  PyTuple_SetItem(o, 0, PyLong_FromLong(data->noIso));
+  PyTuple_SetItem(o, 1, PyLong_FromLong(data->noIters));
+  PyTuple_SetItem(o, 2, PyLong_FromLong(data->noBurnIn));
+  PyTuple_SetItem(o, 3, PyLong_FromLong(data->noLag));
+  PyTuple_SetItem(o, 4, PyLong_FromLong(data->noAccepted));
+  PyTuple_SetItem(o, 5, PyLong_FromLong(data->noRejected));
   return o;
 }

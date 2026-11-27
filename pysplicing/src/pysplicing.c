@@ -12,6 +12,24 @@
 
 /* TODO: exceptions */
 
+/* GFF objects are passed to Python as capsules (PyCObject is gone in py3). */
+static const char *PYSPLICING_GFF_CAPSULE = "pysplicing.gff";
+
+static void pysplicing_gff_capsule_destroy(PyObject *capsule) {
+  splicing_gff_destroy2(PyCapsule_GetPointer(capsule, PYSPLICING_GFF_CAPSULE));
+}
+
+static PyObject *pysplicing_gff_to_capsule(splicing_gff_t *gff) {
+  return PyCapsule_New(gff, PYSPLICING_GFF_CAPSULE,
+                       pysplicing_gff_capsule_destroy);
+}
+
+static splicing_gff_t *pysplicing_gff_from_capsule(PyObject *capsule) {
+  return (splicing_gff_t *) PyCapsule_GetPointer(capsule,
+                                                 PYSPLICING_GFF_CAPSULE);
+}
+
+
 static PyObject* pysplicing_read_gff(PyObject *self, PyObject *args) {
   const char *filename;
   FILE *input;
@@ -35,7 +53,7 @@ static PyObject* pysplicing_read_gff(PyObject *self, PyObject *args) {
 
   SPLICING_FINALLY_CLEAN(2);
   
-  return PyCObject_FromVoidPtr(gff, splicing_gff_destroy2);
+  return pysplicing_gff_to_capsule(gff);
 }
 
 static PyObject* pysplicing_miso(PyObject *self, PyObject *args) {
@@ -67,7 +85,7 @@ static PyObject* pysplicing_miso(PyObject *self, PyObject *args) {
     return NULL; 
   }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
 
   SPLICING_PYCHECK(splicing_matrix_init(&samples, 0, 0));
   SPLICING_FINALLY(splicing_matrix_destroy, &samples);
@@ -127,7 +145,7 @@ static PyObject* pysplicing_miso(PyObject *self, PyObject *args) {
   r1=pysplicing_from_matrix(&samples);
   splicing_matrix_destroy(&samples); SPLICING_FINALLY_CLEAN(1);
   
-  return Py_BuildValue("OOOOOO", r1, r2, r3, r4, r5, r6);
+  return Py_BuildValue("NNNNNN", r1, r2, r3, r4, r5, r6);
 }
 
 static PyObject* pysplicing_write_gff(PyObject *self, PyObject *args) {
@@ -140,7 +158,7 @@ static PyObject* pysplicing_write_gff(PyObject *self, PyObject *args) {
   
   output = fopen(filename, "w");
   
-  mygff = PyCObject_AsVoidPtr(gff);
+  mygff = pysplicing_gff_from_capsule(gff);
   
   splicing_gff_write(output, mygff);
   
@@ -177,7 +195,7 @@ static PyObject* pysplicing_miso_paired(PyObject *self, PyObject*args) {
     return NULL; 
   }
 
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   
   SPLICING_PYCHECK(splicing_matrix_init(&samples, 0, 0));
   SPLICING_FINALLY(splicing_matrix_destroy, &samples);
@@ -240,7 +258,7 @@ static PyObject* pysplicing_miso_paired(PyObject *self, PyObject*args) {
   r1=pysplicing_from_matrix(&samples);
   splicing_matrix_destroy(&samples); SPLICING_FINALLY_CLEAN(1);
   
-  return Py_BuildValue("OOOOOO", r1, r2, r3, r4, r5, r6);
+  return Py_BuildValue("NNNNNN", r1, r2, r3, r4, r5, r6);
 }
 
 static PyObject* pysplicing_create_gene(PyObject *self, PyObject *args) {
@@ -274,7 +292,7 @@ static PyObject* pysplicing_create_gene(PyObject *self, PyObject *args) {
   splicing_vector_int_destroy(&myexons);
   SPLICING_FINALLY_CLEAN(4);
   
-  return PyCObject_FromVoidPtr(gff, splicing_gff_destroy2);
+  return pysplicing_gff_to_capsule(gff);
 }
 
 static PyObject* pysplicing_simulate_reads(PyObject *self, PyObject *args) {
@@ -289,7 +307,7 @@ static PyObject* pysplicing_simulate_reads(PyObject *self, PyObject *args) {
   if (!PyArg_ParseTuple(args, "OiOii", &gff, &gene, &expression, &noreads,
 			&readLength)) { return NULL; }
 
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   if (pysplicing_to_vector(expression, &myexpression)) { return NULL; }
   SPLICING_FINALLY(splicing_vector_destroy, &myexpression);
   
@@ -318,7 +336,7 @@ static PyObject* pysplicing_simulate_reads(PyObject *self, PyObject *args) {
   splicing_vector_destroy(&myexpression);
   SPLICING_FINALLY_CLEAN(1);
   
-  return Py_BuildValue("OOO", risoform, rposition, rcigar);
+  return Py_BuildValue("NNN", risoform, rposition, rcigar);
 }
 
 static PyObject* pysplicing_assignment_matrix(PyObject *self, 
@@ -334,7 +352,7 @@ static PyObject* pysplicing_assignment_matrix(PyObject *self,
     return NULL; 
   }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   SPLICING_PYCHECK(splicing_matrix_init(&matrix, 0, 0));
   SPLICING_FINALLY(splicing_matrix_destroy, &matrix);
   
@@ -345,7 +363,7 @@ static PyObject* pysplicing_assignment_matrix(PyObject *self,
   splicing_matrix_destroy(&matrix);
   SPLICING_FINALLY_CLEAN(1);
   
-  return Py_BuildValue("O", rmatrix);
+  return Py_BuildValue("N", rmatrix);
 }
 
 static PyObject* pysplicing_gff_noiso(PyObject *self, PyObject *args) {
@@ -357,7 +375,7 @@ static PyObject* pysplicing_gff_noiso(PyObject *self, PyObject *args) {
   
   if (!PyArg_ParseTuple(args, "O", &gff)) { return NULL; }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   SPLICING_PYCHECK(splicing_vector_int_init(&noiso, 0));
   SPLICING_FINALLY(splicing_vector_int_destroy, &noiso);
 
@@ -367,7 +385,7 @@ static PyObject* pysplicing_gff_noiso(PyObject *self, PyObject *args) {
   splicing_vector_int_destroy(&noiso);
   SPLICING_FINALLY_CLEAN(1);
 
-  return Py_BuildValue("O", rnoiso);
+  return Py_BuildValue("N", rnoiso);
 }  
 
 static PyObject* pysplicing_gff_isolength(PyObject *self, PyObject *args) {
@@ -379,7 +397,7 @@ static PyObject* pysplicing_gff_isolength(PyObject *self, PyObject *args) {
   
   if (!PyArg_ParseTuple(args, "O", &gff)) { return NULL; }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   SPLICING_PYCHECK(splicing_vector_int_init(&isolength, 0));
   SPLICING_FINALLY(splicing_vector_int_destroy, &isolength);
   SPLICING_PYCHECK(splicing_vector_int_init(&isolength_idx, 0));
@@ -393,7 +411,7 @@ static PyObject* pysplicing_gff_isolength(PyObject *self, PyObject *args) {
   splicing_vector_int_destroy(&isolength_idx);
   SPLICING_FINALLY_CLEAN(2);
   
-  return Py_BuildValue("O", risolength);
+  return Py_BuildValue("N", risolength);
 }
 
 static PyObject* pysplicing_solve_gene(PyObject *self, PyObject *args) {
@@ -410,7 +428,7 @@ static PyObject* pysplicing_solve_gene(PyObject *self, PyObject *args) {
   if (!PyArg_ParseTuple(args, "OiiOO|i", &gff, &gene, &readLength, &position,
 			&readcigar, &overhang)) { return NULL; }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   if (pysplicing_to_vector_int(position, &myposition)) { return NULL; }
   SPLICING_FINALLY(splicing_vector_int_destroy, &myposition);
   if (pysplicing_to_strvector(readcigar, &myreadcigar)) { return NULL; }
@@ -442,7 +460,7 @@ static PyObject* pysplicing_solve_gene(PyObject *self, PyObject *args) {
   splicing_vector_int_destroy(&myposition);
   SPLICING_FINALLY_CLEAN(5);
 
-  return Py_BuildValue("OOO", r1, r2, r3);
+  return Py_BuildValue("NNN", r1, r2, r3);
 }
 
 static PyObject* pysplicing_simulate_paired_reads(PyObject *self,
@@ -460,7 +478,7 @@ static PyObject* pysplicing_simulate_paired_reads(PyObject *self,
 			&noreads, &readlength, &normalMean, &normalVar,
 			&numDevs)) { return NULL; }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   if (pysplicing_to_vector(expression, &myexpression)) { return NULL; }
   SPLICING_FINALLY(splicing_vector_destroy, &myexpression);
   
@@ -489,7 +507,7 @@ static PyObject* pysplicing_simulate_paired_reads(PyObject *self,
   splicing_vector_destroy(&myexpression);
   SPLICING_FINALLY_CLEAN(4);
   
-  return Py_BuildValue("OOO", r1, r2, r3);
+  return Py_BuildValue("NNN", r1, r2, r3);
 }
 
 static PyObject* pysplicing_gene_complexity(PyObject *self, PyObject *args) {
@@ -504,7 +522,7 @@ static PyObject* pysplicing_gene_complexity(PyObject *self, PyObject *args) {
 			&type, &norm, &paired, &normalMean, &normalVar,
 			&numDevs, &overhang)) { return NULL; }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   
   SPLICING_PYCHECK(splicing_gene_complexity(mygff, gene, readlength,
 					    overhang, type, norm, paired, 
@@ -524,7 +542,7 @@ static PyObject* pysplicing_gff_nogenes(PyObject *self, PyObject *args) {
   
   if (!PyArg_ParseTuple(args, "O", &gff)) { return NULL; }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   
   SPLICING_PYCHECK(splicing_gff_nogenes(mygff, &nogenes));
   nogenes2=nogenes;		/* in case int and size_t are different */
@@ -541,7 +559,7 @@ static PyObject* pysplicing_from_gff(PyObject *self, PyObject *args) {
   
   if (!PyArg_ParseTuple(args, "O", &gff)) { return NULL; }
   
-  mygff=PyCObject_AsVoidPtr(gff);
+  mygff=pysplicing_gff_from_capsule(gff);
   
   seqids=pysplicing_from_strvector(&mygff->seqids);
   sources=pysplicing_from_strvector(&mygff->sources);
@@ -558,7 +576,7 @@ static PyObject* pysplicing_from_gff(PyObject *self, PyObject *args) {
   ID=pysplicing_from_strvector(&mygff->ID);
   parent=pysplicing_from_vector_int(&mygff->parent);
  
-  return Py_BuildValue("OOOOOOOOOOOOOO", seqids, sources, genes, transcripts,
+  return Py_BuildValue("NNNNNNNNNNNNNN", seqids, sources, genes, transcripts,
 		       seqid, source, type, start, end, score, strand, 
 		       phase, ID, parent);
 }
@@ -581,8 +599,8 @@ static PyObject* pysplicing_to_gff(PyObject *self, PyObject *args) {
   entries=PyObject_GetAttrString(pygff, "_GFFDatabase__entries");
   noRec=PySequence_Size(entries);
 
-  IDkey=PyString_FromString("ID");
-  Parentkey=PyString_FromString("Parent");
+  IDkey=PyUnicode_FromString("ID");
+  Parentkey=PyUnicode_FromString("Parent");
 
   cgff=malloc(sizeof(splicing_gff_t));
   if (!cgff) { splicingmodule_handle_splicing_error(); return NULL; }
@@ -610,10 +628,10 @@ static PyObject* pysplicing_to_gff(PyObject *self, PyObject *args) {
     ID=PyDict_GetItem(attributes, IDkey);
     Parent=PyDict_GetItem(attributes, Parentkey);
 
-    Cseqid=PyString_AsString(seqid);
-    Csource=PyString_AsString(source);
+    Cseqid=PyUnicode_AsUTF8(seqid);
+    Csource=PyUnicode_AsUTF8(source);
 
-    Ctype=PyString_AsString(type);
+    Ctype=PyUnicode_AsUTF8(type);
     if (!strcmp(Ctype, "gene")) { 
       Ctype2=SPLICING_TYPE_GENE;
     } else if (!strcmp(Ctype, "mRNA")) {
@@ -628,13 +646,13 @@ static PyObject* pysplicing_to_gff(PyObject *self, PyObject *args) {
       Ctype2=SPLICING_TYPE_STOP_CODON;
     } /* TODO: else error? */
 
-    Cstart=PyInt_AsLong(start);
-    Cend=PyInt_AsLong(end);
+    Cstart=PyLong_AsLong(start);
+    Cend=PyLong_AsLong(end);
     Cscore=PyFloat_AsDouble(score);
-    Cstrand=PyInt_AsLong(strand);
-    Cphase=PyInt_AsLong(phase);
-    CID=PyString_AsString(ID);
-    if (Parent) { Cparent=PyString_AsString(Parent); }
+    Cstrand=PyLong_AsLong(strand);
+    Cphase=PyLong_AsLong(phase);
+    CID=PyUnicode_AsUTF8(ID);
+    if (Parent) { Cparent=PyUnicode_AsUTF8(Parent); }
 
     SPLICING_PYCHECK(splicing_gff_append(cgff, Cseqid, Csource, Ctype2, 
 					 Cstart, Cend, Cscore, Cstrand,
@@ -651,7 +669,7 @@ static PyObject* pysplicing_to_gff(PyObject *self, PyObject *args) {
 
   SPLICING_PYCHECK(splicing_gff_reindex(cgff));
   
-  return PyCObject_FromVoidPtr(cgff, splicing_gff_destroy2);
+  return pysplicing_gff_to_capsule(cgff);
 }
   
 /* -------------------------------------------------------------------- */
@@ -681,18 +699,23 @@ static PyMethodDef pysplicing_methods[] = {
   { "i_fromGFF", pysplicing_from_gff, METH_VARARGS, 
     "Convert a C GFF structure to Python" },
   { "toGFF", pysplicing_to_gff, METH_VARARGS, "Convert a Python GFF to C" },
+  { "seed", pysplicing_seed, METH_VARARGS,
+    "Seed the sampler RNG with uint32 key words (as random.seed(int))." },
+  { "random", pysplicing_random, METH_NOARGS, "Next uniform [0,1) draw." },
+  { "gauss", pysplicing_gauss, METH_NOARGS, "Next standard normal draw." },
   { NULL, NULL, 0, NULL }
 };
 
-extern PyObject* splicingmodule_InternalError;
+static struct PyModuleDef pysplicing_module = {
+  PyModuleDef_HEAD_INIT, "pysplicing",
+  "Python module for alternative splicing", -1, pysplicing_methods
+};
 
-PyMODINIT_FUNC initpysplicing(void) {
+PyMODINIT_FUNC PyInit_pysplicing(void) {
 
-  PyObject *m = Py_InitModule3("pysplicing", pysplicing_methods,
-			       "Python module for alternative splicing");
+  PyObject *m = PyModule_Create(&pysplicing_module);
 
-  if (m == NULL) { return; }
-  Py_INCREF(m);
+  if (m == NULL) { return NULL; }
 
   /* New exceptions */
 
@@ -701,10 +724,12 @@ PyMODINIT_FUNC initpysplicing(void) {
   Py_INCREF(splicingmodule_InternalError);
   PyModule_AddObject(m, "InternalError", splicingmodule_InternalError);
 
-  /* Some callbacks */
+  /* Random numbers come from a native replica of CPython's Mersenne
+     Twister (see pyrandom.c), so no Python callbacks are needed. */
 
   pysplicing_init_rng(m);
   splicing_set_error_handler(splicingmodule_splicing_error_hook);
   splicing_set_warning_handler(splicingmodule_splicing_warning_hook);
 
+  return m;
 }

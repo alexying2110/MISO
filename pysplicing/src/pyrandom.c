@@ -1,184 +1,236 @@
+/*
+ * Random numbers for the MISO sampler.
+ *
+ * Upstream pysplicing called back into Python's `random` module for every
+ * random number (random.random / random.gauss / random.randint).  That costs a
+ * Python call per draw and ties the sampler to the interpreter.  This file
+ * replaces the callbacks with a native replica of CPython's generator:
+ *
+ *   - MT19937 with CPython's `init_by_array` seeding (random.seed(int)),
+ *   - random()  == CPython random_random (53-bit, two 32-bit draws),
+ *   - gauss()   == Lib/random.py Random.gauss (Box-Muller pair, cached second
+ *                  value in gauss_next).
+ *
+ * Seeded with the same integer, the stream is bit-for-bit the stream that
+ * upstream MISO consumed through Python's `random` module, so sampler output
+ * stays byte-identical to the original (given the same seed).
+ *
+ * Python API (registered in pysplicing.c):
+ *   pysplicing.seed(key)   key: tuple of uint32 words of abs(seed), least
+ *                          significant first (what random.seed(int) uses).
+ *   pysplicing.random()    next uniform [0, 1) double (for tests).
+ */
+#include <math.h>
+#include <limits.h>
 
 #include "random.h"
 #include "splicing_random.h"
 #include "splicing_error.h"
 
-#include <limits.h>
+#define MT_N 624
+#define MT_M 397
+#define MT_MATRIX_A 0x9908b0dfU
+#define MT_UPPER_MASK 0x80000000U
+#define MT_LOWER_MASK 0x7fffffffU
 
-/**
- * \ingroup python_interface_rng
- * \brief Internal data structure for storing references to the
- *        functions used from Python's random number generator.
- */
 typedef struct {
-  PyObject* randint_func;
-  PyObject* random_func;
-  PyObject* gauss_func;
-} splicing_i_rng_Python_state_t;
+  uint32_t state[MT_N];
+  int index;
+  int has_gauss_next;
+  double gauss_next;
+} pysplicing_mt_t;
 
-static splicing_i_rng_Python_state_t splicing_rng_Python_state = {0, 0, 0};
-static splicing_rng_t splicing_rng_Python = {0, 0, 0};
+static pysplicing_mt_t mt_state;
 
-int splicing_rng_Python_init(void **state) {
-  SPLICING_ERROR("Python RNG error, unsupported function called",
-      SPLICING_EINTERNAL);
+/* --- CPython _randommodule.c, transcribed ------------------------------ */
+
+static uint32_t mt_genrand_uint32(pysplicing_mt_t *self) {
+  static const uint32_t mag01[2] = {0x0U, MT_MATRIX_A};
+  uint32_t y;
+  uint32_t *mt = self->state;
+
+  if (self->index >= MT_N) {
+    int kk;
+    for (kk = 0; kk < MT_N - MT_M; kk++) {
+      y = (mt[kk] & MT_UPPER_MASK) | (mt[kk + 1] & MT_LOWER_MASK);
+      mt[kk] = mt[kk + MT_M] ^ (y >> 1) ^ mag01[y & 0x1U];
+    }
+    for (; kk < MT_N - 1; kk++) {
+      y = (mt[kk] & MT_UPPER_MASK) | (mt[kk + 1] & MT_LOWER_MASK);
+      mt[kk] = mt[kk + (MT_M - MT_N)] ^ (y >> 1) ^ mag01[y & 0x1U];
+    }
+    y = (mt[MT_N - 1] & MT_UPPER_MASK) | (mt[0] & MT_LOWER_MASK);
+    mt[MT_N - 1] = mt[MT_M - 1] ^ (y >> 1) ^ mag01[y & 0x1U];
+    self->index = 0;
+  }
+
+  y = mt[self->index++];
+  y ^= (y >> 11);
+  y ^= (y << 7) & 0x9d2c5680U;
+  y ^= (y << 15) & 0xefc60000U;
+  y ^= (y >> 18);
+  return y;
+}
+
+static void mt_init_genrand(pysplicing_mt_t *self, uint32_t s) {
+  int mti;
+  uint32_t *mt = self->state;
+  mt[0] = s;
+  for (mti = 1; mti < MT_N; mti++) {
+    mt[mti] = (1812433253U * (mt[mti - 1] ^ (mt[mti - 1] >> 30)) + mti);
+  }
+  self->index = mti;
+}
+
+static void mt_init_by_array(pysplicing_mt_t *self, const uint32_t *init_key,
+                             size_t key_length) {
+  size_t i, j, k;
+  uint32_t *mt = self->state;
+  mt_init_genrand(self, 19650218U);
+  i = 1; j = 0;
+  k = (MT_N > key_length ? MT_N : key_length);
+  for (; k; k--) {
+    mt[i] = (mt[i] ^ ((mt[i - 1] ^ (mt[i - 1] >> 30)) * 1664525U))
+            + init_key[j] + (uint32_t) j;
+    i++; j++;
+    if (i >= MT_N) { mt[0] = mt[MT_N - 1]; i = 1; }
+    if (j >= key_length) j = 0;
+  }
+  for (k = MT_N - 1; k; k--) {
+    mt[i] = (mt[i] ^ ((mt[i - 1] ^ (mt[i - 1] >> 30)) * 1566083941U))
+            - (uint32_t) i;
+    i++;
+    if (i >= MT_N) { mt[0] = mt[MT_N - 1]; i = 1; }
+  }
+  mt[0] = 0x80000000U;  /* MSB is 1; assuring non-zero initial array */
+}
+
+/* random.random(): 53-bit precision float in [0, 1). */
+static double mt_random(pysplicing_mt_t *self) {
+  uint32_t a = mt_genrand_uint32(self) >> 5, b = mt_genrand_uint32(self) >> 6;
+  return (a * 67108864.0 + b) * (1.0 / 9007199254740992.0);
+}
+
+/* random.gauss(0, 1) from Lib/random.py (same in Python 2.7 and 3.x). */
+static double mt_gauss(pysplicing_mt_t *self) {
+  double z;
+  if (self->has_gauss_next) {
+    z = self->gauss_next;
+    self->has_gauss_next = 0;
+  } else {
+    double x2pi = mt_random(self) * (2.0 * M_PI);
+    double g2rad = sqrt(-2.0 * log(1.0 - mt_random(self)));
+    z = cos(x2pi) * g2rad;
+    self->gauss_next = sin(x2pi) * g2rad;
+    self->has_gauss_next = 1;
+  }
+  /* Python returns mu + z*sigma with mu=0.0, sigma=1.0: 0.0 + z*1.0. */
+  return 0.0 + z * 1.0;
+}
+
+/* --- splicing RNG type --------------------------------------------------- */
+
+static int pysplicing_rng_init(void **state) {
+  *state = &mt_state;
   return 0;
 }
 
-void splicing_rng_Python_destroy(void *state) {
-  splicing_error("Python RNG error, unsupported function called",
-      __FILE__, __LINE__, SPLICING_EINTERNAL);
+static void pysplicing_rng_destroy(void *state) { (void) state; }
+
+static int pysplicing_rng_seed(void *state, unsigned long int seed) {
+  uint32_t key[2];
+  size_t n = 1;
+  key[0] = (uint32_t) (seed & 0xffffffffUL);
+  key[1] = (uint32_t) ((unsigned long long) seed >> 32);
+  if (key[1]) n = 2;
+  mt_init_by_array((pysplicing_mt_t *) state, key, n);
+  ((pysplicing_mt_t *) state)->has_gauss_next = 0;
+  return 0;
 }
 
-/**
- * \ingroup python_interface_rng
- * \brief Sets the random number generator used by splicing.
- */
-PyObject* splicing_rng_Python_set_generator(PyObject* self, PyObject* object) {
-  splicing_i_rng_Python_state_t new_state, old_state;
-  PyObject* func;
+/* Only used by the read simulators (RNG_INTEGER); not part of the
+   CPython-compatible contract. 63 random bits. */
+static unsigned long int pysplicing_rng_get(void *state) {
+  pysplicing_mt_t *s = (pysplicing_mt_t *) state;
+  unsigned long long hi = mt_genrand_uint32(s), lo = mt_genrand_uint32(s);
+  return (unsigned long int) (((hi << 32) | lo) & (unsigned long long) LONG_MAX);
+}
 
-  if (object == Py_None) {
-    /* Reverting to the default splicing random number generator instead
-     * of the Python-based one */
-    splicing_rng_set_default(&splicing_rng_default);
-    Py_RETURN_NONE;
+static double pysplicing_rng_get_real(void *state) {
+  return mt_random((pysplicing_mt_t *) state);
+}
+
+static double pysplicing_rng_get_norm(void *state) {
+  return mt_gauss((pysplicing_mt_t *) state);
+}
+
+static splicing_rng_type_t pysplicing_rngtype_mt = {
+  /* name= */      "CPython-compatible MT19937",
+  /* min=  */      0,
+  /* max=  */      LONG_MAX,
+  /* init= */      pysplicing_rng_init,
+  /* destroy= */   pysplicing_rng_destroy,
+  /* seed= */      pysplicing_rng_seed,
+  /* get= */       pysplicing_rng_get,
+  /* get_real */   pysplicing_rng_get_real,
+  /* get_norm= */  pysplicing_rng_get_norm,
+  /* get_geom= */  0,
+  /* get_binom= */ 0,
+  /* get_gamma= */ 0
+};
+
+static splicing_rng_t pysplicing_rng = {&pysplicing_rngtype_mt, &mt_state, 0};
+
+/* --- Python API ------------------------------------------------------- */
+
+PyObject *pysplicing_seed(PyObject *self, PyObject *args) {
+  PyObject *key_tuple;
+  Py_ssize_t i, n;
+  uint32_t *key;
+  (void) self;
+
+  if (!PyArg_ParseTuple(args, "O!", &PyTuple_Type, &key_tuple)) {
+    return NULL;
   }
-
-#define GET_FUNC(name) {\
-  func = PyObject_GetAttrString(object, name); \
-  if (func == 0) \
-    return NULL; \
-  if (!PyCallable_Check(func)) {\
-    PyErr_SetString(PyExc_TypeError, name "attribute must be callable"); \
-    return NULL; \
-  } \
-}
-
-  GET_FUNC("randint"); new_state.randint_func = func;
-  GET_FUNC("random"); new_state.random_func = func;
-  GET_FUNC("gauss"); new_state.gauss_func = func;
-
-  old_state = splicing_rng_Python_state;
-  splicing_rng_Python_state = new_state;
-  Py_XDECREF(old_state.randint_func);
-  Py_XDECREF(old_state.random_func);
-  Py_XDECREF(old_state.gauss_func);
-
-  splicing_rng_set_default(&splicing_rng_Python);
-
+  n = PyTuple_Size(key_tuple);
+  if (n < 1) {
+    PyErr_SetString(PyExc_ValueError, "seed key must have >= 1 word");
+    return NULL;
+  }
+  key = PyMem_Malloc(sizeof(uint32_t) * (size_t) n);
+  if (!key) { return PyErr_NoMemory(); }
+  for (i = 0; i < n; i++) {
+    unsigned long w = PyLong_AsUnsignedLong(PyTuple_GET_ITEM(key_tuple, i));
+    if (PyErr_Occurred() || w > 0xffffffffUL) {
+      PyMem_Free(key);
+      if (!PyErr_Occurred()) {
+        PyErr_SetString(PyExc_ValueError, "seed words must be uint32");
+      }
+      return NULL;
+    }
+    key[i] = (uint32_t) w;
+  }
+  mt_init_by_array(&mt_state, key, (size_t) n);
+  mt_state.has_gauss_next = 0;
+  PyMem_Free(key);
   Py_RETURN_NONE;
 }
 
-/**
- * \ingroup python_interface_rng
- * \brief Sets the seed of the random generator.
- */
-int splicing_rng_Python_seed(void *state, unsigned long int seed) {
-  SPLICING_ERROR("Python RNG error, unsupported function called",
-      SPLICING_EINTERNAL);
-  return 0;
+PyObject *pysplicing_random(PyObject *self, PyObject *args) {
+  (void) self; (void) args;
+  return PyFloat_FromDouble(mt_random(&mt_state));
 }
 
-/**
- * \ingroup python_interface_rng
- * \brief Generates an unsigned long integer using the Python random number generator.
- */
-unsigned long int splicing_rng_Python_get(void *state) {
-  PyObject* result = PyObject_CallFunction(splicing_rng_Python_state.randint_func, "kk", 0, LONG_MAX);
-  unsigned long int retval;
-
-  if (result == 0) {
-    PyErr_WriteUnraisable(PyErr_Occurred());
-    PyErr_Clear();
-    /* Fallback to the C random generator */
-    return rand() * LONG_MAX;
-  }
-  retval = PyInt_AsLong(result);
-  Py_DECREF(result);
-  return retval;
+PyObject *pysplicing_gauss(PyObject *self, PyObject *args) {
+  (void) self; (void) args;
+  return PyFloat_FromDouble(mt_gauss(&mt_state));
 }
 
-/**
- * \ingroup python_interface_rng
- * \brief Generates a real number between 0 and 1 using the Python random number generator.
- */
-double splicing_rng_Python_get_real(void *state) {
-  PyObject* result = PyObject_CallFunction(splicing_rng_Python_state.random_func, NULL);
-  double retval;
-
-  if (result == 0) {
-    PyErr_WriteUnraisable(PyErr_Occurred());
-    PyErr_Clear();
-    /* Fallback to the C random generator */
-    return rand();
-  }
-
-  retval = PyFloat_AsDouble(result);
-  Py_DECREF(result);
-  return retval;
-}
-
-/**
- * \ingroup python_interface_rng
- * \brief Generates a real number distributed according to the normal distribution
- *        around zero with unit variance.
- */
-double splicing_rng_Python_get_norm(void *state) {
-  PyObject* result = PyObject_CallFunction(splicing_rng_Python_state.gauss_func, "dd", 0.0, 1.0);
-  double retval;
-
-  if (result == 0) {
-    PyErr_WriteUnraisable(PyErr_Occurred());
-    PyErr_Clear();
-    /* Fallback to the C random generator */
-    return 0;
-  }
-
-  retval = PyFloat_AsDouble(result);
-  Py_DECREF(result);
-  return retval;
-}
-
-/**
- * \ingroup python_interface_rng
- * \brief Specification table for Python's random number generator.
- *        This tells splicing which functions to call to obtain random numbers.
- */
-splicing_rng_type_t splicing_rngtype_Python = {
-  /* name= */      "Python random generator",
-  /* min=  */      0,
-  /* max=  */      LONG_MAX,
-  /* init= */      splicing_rng_Python_init,
-  /* destroy= */   splicing_rng_Python_destroy,
-  /* seed= */      splicing_rng_Python_seed,
-  /* get= */       splicing_rng_Python_get,
-  /* get_real */   splicing_rng_Python_get_real,
-  /* get_norm= */  splicing_rng_Python_get_norm,
-  /* get_geom= */  0,
-  /* get_binom= */ 0
-};
-
-void pysplicing_init_rng(PyObject* splicing_module) {
-  PyObject* random_module;
-
-  if (splicing_rng_Python.state != 0)
-    return;
-
-  random_module = PyImport_ImportModule("random");
-  if (random_module == 0) {
-    PyErr_WriteUnraisable(PyErr_Occurred());
-    PyErr_Clear();
-    return;
-  }
-
-  splicing_rng_Python.type = &splicing_rngtype_Python;
-  splicing_rng_Python.state = &splicing_rng_Python_state;
-
-  if (splicing_rng_Python_set_generator(splicing_module, random_module) == 0) {
-    PyErr_WriteUnraisable(PyErr_Occurred());
-    PyErr_Clear();
-    return;
-  }
-  Py_DECREF(random_module);
+void pysplicing_init_rng(PyObject *splicing_module) {
+  uint32_t key[1] = {5489U};
+  (void) splicing_module;
+  /* Deterministic default; callers seed per event via pysplicing.seed(). */
+  mt_init_by_array(&mt_state, key, 1);
+  mt_state.has_gauss_next = 0;
+  splicing_rng_set_default(&pysplicing_rng);
 }
