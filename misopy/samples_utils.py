@@ -130,30 +130,36 @@ def maxi(l):
         
 def load_samples(samples_in):
     """
-    Load a file with samples. Takes in a string of data.
-    Return the samples, header from the file, the sampled MAP estimate,
-    and the sampled MAP's log score.
+    Load MISO samples from an open .miso file (or any iterable of lines).
+
+    Returns (samples, header_lines, log_scores, sampled_map,
+    sampled_map_log_score, counts_info), or None if the file cannot be parsed.
+
+    Upstream parsed the file with numpy.genfromtxt (most of the run time of
+    summarize/compare); this reads the two tab-separated columns directly and
+    yields the same Psi matrix. As upstream, the "sampled MAP" is the row whose
+    Psi *string* is lexicographically largest (see BUGS.md); log scores are
+    returned as strings, as genfromtxt(dtype=None) gave them.
     """
     try:
-        data, h = csv2array(samples_in, skiprows=1, raw_header=True)
-        sampled_map_indx = maxi(data['sampled_psi'])
-        sampled_map = \
-            [float(v) for v in data['sampled_psi'][sampled_map_indx].split(',')]
-        sampled_map_log_score = data['log_score'][sampled_map_indx]
-        #    print "  - Sampled MAP: %s" %(sampled_map)
-        #    print "  - Sampled MAP log score: %.4f" %(sampled_map_log_score)
-        samples = []
-        for vals in data['sampled_psi']:
-            psi_vals = [float(v) for v in vals.split(',')]
-            samples.append(psi_vals)
-        samples = array(samples)
-
-        # Extract counts from the file's header
-        counts_info = get_counts_from_header(h[0])
-
-        return (samples, h, data['log_score'], sampled_map,
-                sampled_map_log_score, counts_info)
-    except ValueError:
+        lines = iter(samples_in)
+        header = next(lines).strip()
+        columns = next(lines).strip().split("\t")
+        psi_col, score_col = columns.index("sampled_psi"), columns.index("log_score")
+        psi_strs, log_scores = [], []
+        for line in lines:
+            fields = line.rstrip("\n").split("\t")
+            psi_strs.append(fields[psi_col])
+            log_scores.append(fields[score_col])
+        if not psi_strs:
+            return None
+        sampled_map_indx = maxi(psi_strs)
+        sampled_map = [float(v) for v in psi_strs[sampled_map_indx].split(',')]
+        samples = array([[float(v) for v in vals.split(',')] for vals in psi_strs])
+        counts_info = get_counts_from_header(header)
+        return (samples, [header], array(log_scores), sampled_map,
+                log_scores[sampled_map_indx], counts_info)
+    except (ValueError, StopIteration, IndexError):
         return None
 
 
